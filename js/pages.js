@@ -318,11 +318,71 @@ const levels = {
       { h: 'Yıldız', f: (r) => fmt.num(r.stars, 1) },
       { h: 'Sonrakine geçen', f: (r) => fmt.pct(r.onward, 0), tip: 'Bu levele ulaşanların kaçı bir sonrakine de ulaştı' },
     ];
+    // A row's click opens its detail below (levelDetail).
+    const detail = el('div', {});
+    for (const r of rows) r._click = () => levelDetail(detail, c, r.level);
     main.append(card('Level tablosu',
-      '"Zor" ve "çok zor" işaretleri kazanma oranı %60 ve %40\'ın altındaki levellerde (en az 10 denemesi olanlar). Günler UTC.',
+      '"Zor" ve "çok zor" işaretleri kazanma oranı %60 ve %40\'ın altındaki levellerde (en az 10 denemesi olanlar). Günler UTC. Bir levele tıkla: ayrıntısı aşağıda.',
       table(cols, rows, { tall: true })));
+    main.append(detail);
+    levelDetail(detail, c, null);
   },
 };
+
+// The why of a level, or of all (level null), from what the game sends with each level's end (2026-12-16,
+// supabase/004_level_detail.sql): who hits Granny where she falls, what gets stolen, how long each kind of wave lasts
+// and how quiet it is, the wave she falls in, and which items are in the bag of the won and the lost.
+const WAVE_KINDS = {
+  Normal: 'Normal', Swarm: 'Sürü', ThiefRaid: 'Hırsız baskını', Siege: 'Kuşatma', Heavies: 'Ağır abiler',
+  Gold: 'Altın dalgası', Boss: 'Boss', '?': 'Bilinmiyor',
+};
+const kindName = (k) => WAVE_KINDS[k] || k;
+
+async function levelDetail(box, c, level) {
+  const d = await rpc('hub_level_detail', { ...args(c), p_level: level });
+  if (!c.alive()) return;
+  const title = level == null ? 'Tüm leveller: neden' : `Level ${level}: neden`;
+  const all = level == null ? null : el('a', { href: '#', onclick: (e) => { e.preventDefault(); levelDetail(box, c, null); } }, 'tüm levellere dön');
+  const head = el('p', { class: 'note' },
+    `${fmt.int(d.wins)} kazanma, ${fmt.int(d.fails)} kayıp, ${fmt.int(d.quits)} bırakma. `, all);
+  const none = (t) => empty(t);
+  const hits = d.hits.length ? table([
+    { h: 'Kim', f: (r) => r.who },
+    { h: 'Hasar', f: (r) => fmt.int(r.dmg), cls: 'num' },
+    { h: 'Pay', f: (r) => fmt.pct(r.share, 0), cls: 'num' },
+  ], d.hits) : none('Henüz kayıp yok.');
+  const fell = d.fell.length ? table([
+    { h: 'Dalga türü', f: (r) => kindName(r.kind) },
+    { h: 'Kayıp', f: (r) => fmt.int(r.n), cls: 'num' },
+  ], d.fell) : none('Henüz kayıp yok.');
+  const waves = d.waves.length ? table([
+    { h: 'Dalga türü', f: (r) => kindName(r.kind) },
+    { h: 'Dalga', f: (r) => fmt.int(r.n), cls: 'num' },
+    { h: 'Süre', f: (r) => fmt.num(r.sec, 0) + ' sn', cls: 'num', tip: 'Ortanca' },
+    { h: 'Sessiz', f: (r) => fmt.num(r.quiet, 1) + ' sn', cls: 'num', tip: 'Ekranda 2\'den az düşmanla geçen ortalama süre' },
+    { h: '5 sn+ sessiz', f: (r) => fmt.pct(r.quiet5, 0), cls: 'num', tip: 'Sessizliği 5 saniyeyi geçen dalgalar' },
+  ], d.waves) : none('Henüz dalga verisi yok.');
+  const stolen = d.stolen.length ? table([
+    { h: 'Eşya', f: (r) => r.item },
+    { h: 'Çalınan', f: (r) => fmt.int(r.n), cls: 'num' },
+  ], d.stolen) : none('Hiçbir şey çalınmamış.');
+  const items = d.items.length ? table([
+    { h: 'Eşya', f: (r) => r.item },
+    { h: 'Kazananların çantasında', f: (r) => fmt.int(r.wins), cls: 'num' },
+    { h: 'Kaybedenlerin çantasında', f: (r) => fmt.int(r.fails), cls: 'num' },
+    { h: 'Kazanma', f: (r) => fmt.pct(r.win, 0), cls: 'num', tip: 'Bu eşya çantadayken biten oyunların kazanılan payı' },
+  ], d.items) : none('Henüz çanta verisi yok.');
+  box.replaceChildren(
+    el('div', { class: 'card-head' }, el('h2', {}, title), head),
+    el('div', { class: 'grid2' },
+      card('Granny\'yi kim vurdu', 'Kaybedilen oyunlarda Granny\'nin canını kim aldı.', hits),
+      card('Hangi dalgada düştü', 'Kaybedilen oyunların bittiği dalganın türü.', fell)),
+    el('div', { class: 'grid2' },
+      card('Dalga süreleri', 'Temizlenen dalgalar, türe göre. Sessiz: ekranda 2\'den az düşmanla geçen süre (sıkıcılık).', waves),
+      card('Çalınanlar', 'Hırsızların kaçırdığı eşyalar.', stolen)),
+    card('Çantadaki eşyalar', 'Oyun biterken çantada olan eşyalar: kazananlarda ve kaybedenlerde kaç kez.', items));
+  if (level != null) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Oyuncular
